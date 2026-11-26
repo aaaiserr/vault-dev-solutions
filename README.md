@@ -1,0 +1,31 @@
+# vault-dev — решения недель 8–14
+
+Решения практических заданий по курсу на Solana / Anchor
+(исходный репозиторий курса: [0xnurda/vault-dev](https://github.com/0xnurda/vault-dev), ветка `students-vault-card`).
+
+Каждая папка — полный проект Anchor на состоянии своей недели:
+код курса этой недели **плюс** моё решение практических заданий из раздела
+«Задания для практики» README курса. Решения копятся: в `week-10` есть всё, что сделано в 8 и 9.
+
+| Папка | Тема недели | Что сделано мной |
+|---|---|---|
+| [week-08](week-08) | vault и карточка пользователя | `close_user_card`: закрыть карточку и вернуть ренту |
+| [week-09](week-09) | депозит и share-токены | — |
+| [week-10](week-10) | вывод (CPI) | — |
+| [week-11](week-11) | свои токены и CLMM-пул Raydium | — |
+| [week-12](week-12) | swap через Raydium | — |
+| [week-13](week-13) | позиция в CLMM-пуле | — |
+| [week-14](week-14) | web-интерфейс | — |
+
+## Как запустить любую неделю
+
+Нужны Rust, Solana CLI 2.1, Anchor 0.31.1, Node 18+ и yarn (на Windows — в WSL).
+
+```bash
+cd week-08
+yarn install
+anchor keys sync       # свой program ID (если нет target/deploy/simple_vault-keypair.json)
+yarn test:local        # тесты на локальном валидаторе, SOL devnet не нужен
+```
+
+Program ID в коде — мой (`GTcbnoMrXZn6rFFQ67ukAZf7YHVmx74KpqWPPzbJPjKZ`); keypair программы в git не хранится.

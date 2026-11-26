@@ -1,0 +1,29 @@
+# Rust / Anchor
+target/
+.anchor/
+test-ledger/
+
+# Node
+node_modules/
+dist/
+yarn-error.log
+npm-debug.log*
+
+# Секреты и ключи — никогда не коммитить
+.env
+.env.*
+!.env.example
+*-keypair.json
+*.keypair.json
+id.json
+wallet.json
+devnet-wallet.json
+
+# Локальные адреса пула (у каждого свои)
+devnet-pool.json
+
+# IDE / ОС
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
