@@ -14,7 +14,7 @@
 | [week-10](week-10) | вывод (CPI) | `withdraw_all`, флаг `paused` (админ останавливает депозиты) |
 | [week-11](week-11) | свои токены и CLMM-пул Raydium | скрипт курса запущен, мой пул: [`9Gjo2FVa…xsMS`](https://explorer.solana.com/address/9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS?cluster=devnet) |
 | [week-12](week-12) | swap через Raydium | лимит swap A → B: не больше 50% TOKEN_A; тесты Raydium без SOL на локальном валидаторе |
-| [week-13](week-13) | позиция в CLMM-пуле | — |
+| [week-13](week-13) | позиция в CLMM-пуле | `increase_liquidity`, счётчик комиссий `total_fees_a` / `total_fees_b` |
 | [week-14](week-14) | web-интерфейс | — |
 
 ## Как запустить любую неделю
