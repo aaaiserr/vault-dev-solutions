@@ -12,7 +12,7 @@
 | [week-08](week-08) | vault и карточка пользователя | `close_user_card`: закрыть карточку и вернуть ренту |
 | [week-09](week-09) | депозит и share-токены | комиссия 1% на `fee_wallet`, минимальный депозит, тест долей трёх пользователей |
 | [week-10](week-10) | вывод (CPI) | `withdraw_all`, флаг `paused` (админ останавливает депозиты) |
-| [week-11](week-11) | свои токены и CLMM-пул Raydium | — |
+| [week-11](week-11) | свои токены и CLMM-пул Raydium | скрипт курса запущен, мой пул: [`9Gjo2FVa…xsMS`](https://explorer.solana.com/address/9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS?cluster=devnet) |
 | [week-12](week-12) | swap через Raydium | — |
 | [week-13](week-13) | позиция в CLMM-пуле | — |
 | [week-14](week-14) | web-интерфейс | — |
