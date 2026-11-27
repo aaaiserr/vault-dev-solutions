@@ -15,7 +15,7 @@
 | [week-11](week-11) | свои токены и CLMM-пул Raydium | скрипт курса запущен, мой пул: [`9Gjo2FVa…xsMS`](https://explorer.solana.com/address/9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS?cluster=devnet) |
 | [week-12](week-12) | swap через Raydium | лимит swap A → B: не больше 50% TOKEN_A; тесты Raydium без SOL на локальном валидаторе |
 | [week-13](week-13) | позиция в CLMM-пуле | `increase_liquidity`, счётчик комиссий `total_fees_a` / `total_fees_b` |
-| [week-14](week-14) | web-интерфейс | — |
+| [week-14](week-14) | web-интерфейс | история операций, панель админа (`sync_vault`, пауза), обновление через `onAccountChange`; сайт учитывает комиссию и минимум |
 
 ## Как запустить любую неделю
 
