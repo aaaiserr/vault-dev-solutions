@@ -46,6 +46,16 @@ yarn test:local       # anchor build + валидатор с Raydium + tests/vau
 ```
 ✔ swap: больше 50% TOKEN_A vault за раз — ошибка SwapTooLarge
 ✔ swap: vault меняет 300 A → B через пул        (300 из 990 — меньше половины)
+… плюс все тесты Raydium курса (swap, позиция, комиссии, sync_vault) и тесты недель 8–10
+50 passing
 ```
+
+Прогон шёл через настоящую программу Raydium CLMM (копия с devnet): создаются пулы, vault делает
+swap и открывает позицию, кошелёк торгует, vault собирает комиссии. В одном прогоне
+`total_tokens` после всего стал `990 → 987.97`: комиссия обменов vault (0.25%) больше, чем позиция
+заработала, — как и в README курса.
+
+На devnet (как в курсе) тесты Raydium тоже можно запустить: нужен задеплоенный контракт (~4 SOL) и
+`ANCHOR_PROVIDER_URL=https://api.devnet.solana.com npx ts-mocha -p ./tsconfig.json -t 600000 tests/raydium.ts`.
 
 Описание проекта от курса — в `COURSE-README.md`.

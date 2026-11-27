@@ -13,7 +13,7 @@
 | [week-09](week-09) | депозит и share-токены | комиссия 1% на `fee_wallet`, минимальный депозит, тест долей трёх пользователей |
 | [week-10](week-10) | вывод (CPI) | `withdraw_all`, флаг `paused` (админ останавливает депозиты) |
 | [week-11](week-11) | свои токены и CLMM-пул Raydium | скрипт курса запущен, мой пул: [`9Gjo2FVa…xsMS`](https://explorer.solana.com/address/9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS?cluster=devnet) |
-| [week-12](week-12) | swap через Raydium | — |
+| [week-12](week-12) | swap через Raydium | лимит swap A → B: не больше 50% TOKEN_A; тесты Raydium без SOL на локальном валидаторе |
 | [week-13](week-13) | позиция в CLMM-пуле | — |
 | [week-14](week-14) | web-интерфейс | — |
 
@@ -27,5 +27,8 @@ yarn install
 anchor keys sync       # свой program ID (если нет target/deploy/simple_vault-keypair.json)
 yarn test:local        # тесты на локальном валидаторе, SOL devnet не нужен
 ```
+
+С недели 12 `yarn test:local` запускает `scripts/test-local.sh`: валидатор с копией программы
+Raydium CLMM с devnet, поэтому тесты Raydium тоже идут без затрат SOL.
 
 Program ID в коде — мой (`GTcbnoMrXZn6rFFQ67ukAZf7YHVmx74KpqWPPzbJPjKZ`); keypair программы в git не хранится.
