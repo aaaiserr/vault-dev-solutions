@@ -1,59 +1,38 @@
-// Ошибки контракта и кошелька → понятный текст для пользователя.
+// Ошибка транзакции → понятный текст.
 
-const CONTRACT_ERRORS: Record<string, string> = {
+const KNOWN: Record<string, string> = {
+  Unauthorized: "Это может только админ vault.",
   ZeroAmount: "Сумма должна быть больше нуля.",
-  SharesTooSmall: "Сумма слишком мала: за неё не выйдет ни одного share.",
-  VaultEmpty: "В vault ещё никто не вносил токены.",
-  WithdrawTooSmall: "Слишком мало shares: за них не выйдет ни одного токена.",
-  MathOverflow: "Слишком большая сумма.",
-  InMarket: "Деньги vault сейчас в рынке. Внесение и вывод откроются, когда админ вызовет sync_vault.",
-  DepositTooSmall: "Минимальный депозит — 1 токен.",
-  VaultPaused: "Админ поставил vault на паузу: внесение остановлено. Вывод работает.",
-  WrongFeeAccount: "Неверный аккаунт для комиссии. Обновите страницу.",
-  CardNotEmpty: "Нельзя закрыть карточку, пока на ней есть shares.",
-  Unauthorized: "Это может сделать только админ vault.",
-  PositionOpen: "Позиция в Raydium ещё открыта: сначала админ закрывает её (close_position).",
-  TokenBNotZero: "На vault остался TOKEN_B: сначала обменяйте его обратно в TOKEN_A (swap B → A).",
-  SwapTooLarge: "За один swap можно обменять не больше 50% TOKEN_A vault.",
-  TooLittleOutputReceived: "Цена изменилась сильнее чем на 1% — обмен отменён. Попробуйте ещё раз.",
-  PriceSlippageCheck: "Не хватает TOKEN_B (или цена изменилась). Уменьшите сумму позиции.",
+  Slippage: "Цена изменилась сильнее чем на 1% — транзакция отменена. Попробуйте ещё раз.",
+  AmountTooSmall: "Слишком маленькая сумма: выходит 0.",
+  InMarket: "Деньги vault в рынке: внесение и вывод откроются после Settle.",
+  WrongPool: "Пул не совпадает с пулом vault.",
   PositionAlreadyOpen: "Позиция уже открыта.",
-  NoOpenPosition: "Открытой позиции нет.",
-  PairNotSet: "У vault не задан второй токен пары (add_pair_token).",
-  AccountNotInitialized: "Нужный аккаунт ещё не создан (карточка или токен-аккаунт). Обновите страницу и проверьте шаги.",
+  NoPosition: "Открытой позиции нет.",
+  PositionStillOpen: "Сначала закройте позицию.",
+  TokenBRemaining: "На vault остался TOKEN_B — нажмите Settle.",
+  TooLittleOutputReceived: "Цена изменилась сильнее чем на 1% — обмен отменён.",
+  PriceSlippageCheck: "Не хватает TOKEN_B для позиции — уменьшите сумму или сделайте Swap.",
 };
 
-/** Достаёт имя ошибки Anchor (например "InMarket") из того, что бросил `.rpc()`. */
-export function anchorErrorName(err: any): string | undefined {
-  const direct = err?.error?.errorCode?.code ?? err?.errorCode?.code;
+/** Имя ошибки Anchor/Raydium — из объекта ошибки или из логов транзакции. */
+export function errorName(e: any): string | undefined {
+  const direct = e?.error?.errorCode?.code;
   if (typeof direct === "string") return direct;
-  const text = [err?.message, ...(err?.logs ?? []), ...(err?.transactionLogs ?? [])].join("\n");
+  const text = [e?.message, ...(e?.logs ?? []), ...(e?.transactionLogs ?? [])].join("\n");
   return text.match(/Error Code: (\w+)/)?.[1];
 }
 
-export function describeError(err: any): string {
-  const name = anchorErrorName(err);
-  if (name) return CONTRACT_ERRORS[name] ?? `Контракт вернул ошибку ${name}.`;
-
-  const text = [err?.message, ...(err?.logs ?? []), ...(err?.transactionLogs ?? [])].join("\n");
-  // Первым: транзакция могла пройти, и любой другой текст («попробуйте ещё раз») ведёт к двойному депозиту
-  if (/was not confirmed in|unknown if it succeeded|failed to confirm/i.test(text)) {
-    return "Не дождались подтверждения — транзакция могла пройти. Обновите страницу и проверьте балансы, прежде чем повторять.";
-  }
-  if (err?.code === 4001 || /user rejected|rejected the request/i.test(text)) {
-    return "Вы отменили подпись в кошельке.";
-  }
-  if (/no record of a prior credit|insufficient lamports|insufficient funds for (fee|rent)/i.test(text)) {
-    return "Не хватает SOL на комиссию. Попросите админа выполнить yarn faucet <ваш адрес>.";
-  }
-  // SPL Token: custom program error 0x1 = InsufficientFunds (токенов меньше, чем списываем)
-  if (/custom program error: 0x1\b/.test(text)) return "Не хватает токенов на балансе.";
-  // только фраза: «429» как подстрока встречается в подписях и логах («consumed 14293 … units»)
+export function describeError(e: any): string {
+  const name = errorName(e);
+  if (name) return KNOWN[name] ?? `Ошибка контракта: ${name}`;
+  const text = [e?.message, ...(e?.logs ?? [])].join("\n");
+  // первым: транзакция могла пройти — нельзя советовать «повторите», это двойное действие
+  if (/not confirmed in|unknown if it succeeded/i.test(text)) return "Не дождались подтверждения — транзакция могла пройти. Обновите страницу.";
+  if (e?.code === 4001 || /user rejected/i.test(text)) return "Подпись отменена в кошельке.";
+  if (/insufficient funds|custom program error: 0x1\b/i.test(text)) return "Не хватает токенов на балансе.";
+  if (/no record of a prior credit|insufficient lamports/i.test(text)) return "Не хватает SOL на комиссию.";
   if (/too many requests/i.test(text)) return "Devnet RPC просит подождать (лимит запросов). Попробуйте через минуту.";
   if (/blockhash not found|block height exceeded/i.test(text)) return "Транзакция не успела пройти. Попробуйте ещё раз.";
-  if (err?.name === "TokenAccountNotFoundError") {
-    return "Аккаунт токена не найден в devnet. Проверьте app/src/vault-config.json (админ: yarn demo:prepare).";
-  }
-  // у ошибок spl-token message бывает пустым — тогда хотя бы имя ошибки
-  return err?.message || err?.name || String(err);
+  return e?.message || String(e);
 }

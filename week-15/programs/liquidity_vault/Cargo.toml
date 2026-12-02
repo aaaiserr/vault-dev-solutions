@@ -1,24 +1,25 @@
 [package]
-name = "simple_vault"
+name = "liquidity_vault"
 version = "0.1.0"
 edition = "2021"
+description = "Liquidity Vault: deposit, swap и позиция в Raydium CLMM (неделя 15)"
 
 [lib]
 crate-type = ["cdylib", "lib"]
-name = "simple_vault"
+name = "liquidity_vault"
 
 [features]
+default = []
+cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
 no-log-ix-name = []
-cpi = ["no-entrypoint"]
-default = []
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 
 [dependencies]
-anchor-lang = { version = "0.31.1", features = ["init-if-needed"] }
-anchor-spl = { version = "0.31.1", features = ["memo"] }
+anchor-lang = "0.31.1"
+anchor-spl = { version = "0.31.1", features = ["memo", "token", "token_2022", "associated_token"] }
 raydium-clmm-cpi = { git = "https://github.com/raydium-io/raydium-cpi", branch = "anchor-0.31.1", package = "raydium-clmm-cpi", features = ["devnet"] }
-# Pin versions to avoid incompatibility with Solana platform-tools rustc 1.79
+# совместимость с rustc из Solana platform-tools
 blake3 = "=1.5.5"
 constant_time_eq = "=0.3.1"

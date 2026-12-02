@@ -1,169 +1,96 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActionForm } from "./components/ActionForm";
-import { LiquidityPanel } from "./components/LiquidityPanel";
-import { loadMarket, type MarketView } from "./lib/clmm";
-import { EXPLORER, TOKEN_MINT, TOKEN_SYMBOL } from "./config";
-import { formatAmount } from "./lib/amount";
+import { AmountForm } from "./components/AmountForm";
 import { describeError } from "./lib/errors";
-import { depositFee, previewShares, previewWithdraw } from "./lib/math";
+import { formatAmount } from "./lib/format";
+import { MINT_A, POOL, connection, ctxOf, explorer, loadUser } from "./lib/program";
 import {
-  createCard,
+  SHARE_DECIMALS_OFFSET,
+  U64_MAX,
+  addresses,
+  assetsForWithdraw,
+  closePosition,
+  collectFees,
   deposit,
-  loadHistory,
-  loadUser,
-  loadVault,
-  marketOf,
-  setPaused,
-  syncVault,
-  vaultPda,
-  watchAccounts,
+  loadView,
+  openPosition,
+  settle,
+  sharesForDeposit,
+  swap,
   withdraw,
-  type HistoryItem,
-  type UserView,
-  type VaultView,
+  type View,
 } from "./lib/vault";
-import {
-  connectInjected,
-  demoWallet,
-  hasInjectedWallet,
-  onInjectedEvent,
-  type BrowserWallet,
-} from "./lib/wallet";
+import { connectDemo, connectPhantom, hasPhantom, type Wallet } from "./lib/wallet";
 
-const SHARE_DECIMALS = 6; // share_mint в контракте: mint::decimals = 6
-const MIN_SOL = 0.005; // примерно на создание карточки и пары аккаунтов
+const DEC = 6; // TOKEN_A и TOKEN_B
+const SHARE_DEC = DEC + SHARE_DECIMALS_OFFSET;
+const tok = (x: bigint) => formatAmount(x, DEC, 2);
+const sh = (x: bigint) => formatAmount(x, SHARE_DEC, 2);
+const short = (k: string) => `${k.slice(0, 4)}…${k.slice(-4)}`;
 
-type Status = { kind: "ok" | "error"; text: string; sig?: string } | null;
-
-const short = (key: string) => `${key.slice(0, 4)}…${key.slice(-4)}`;
-
-const HISTORY_LABEL: Record<HistoryItem["kind"], string> = {
-  deposit: "Внесение",
-  withdraw: "Вывод",
-  "card-created": "Карточка создана",
-  "card-closed": "Карточка закрыта",
-};
+type Status = { ok: boolean; text: string; sig?: string } | null;
+type User = Awaited<ReturnType<typeof loadUser>>;
 
 export default function App() {
-  const [wallet, setWallet] = useState<BrowserWallet | null>(null);
-  const [vault, setVault] = useState<VaultView | null | undefined>(undefined); // undefined = грузим
-  const [user, setUser] = useState<UserView | null>(null);
-  const [market, setMarket] = useState<MarketView | null>(null);
-  const [history, setHistory] = useState<HistoryItem[] | null>(null);
-  const [loadError, setLoadError] = useState("");
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [view, setView] = useState<View | null | undefined>(undefined); // undefined — грузим
+  const [user, setUser] = useState<User | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
-
-  // Текущий кошелёк для асинхронного кода: замыкание могло запомнить уже старый
-  const walletRef = useRef<BrowserWallet | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const walletRef = useRef(wallet);
   walletRef.current = wallet;
-  const requestId = useRef(0);
-  // Пользователь сам нажал «Подключить» или «Отключить» — тихое автоподключение больше не вмешивается
-  const userChoseWallet = useRef(false);
 
   const refresh = useCallback(async () => {
-    const id = ++requestId.current;
     const w = walletRef.current;
-    // Ответ устарел, если за это время начался новый запрос или сменился кошелёк:
-    // иначе медленный ответ для кошелька A перезапишет данные кошелька B
-    const stale = () => id !== requestId.current || walletRef.current !== w;
     try {
-      const [v, mk, u, h] = await Promise.all([
-        loadVault(),
-        loadMarket(marketOf()).catch((e) => {
-          console.error(e);
-          return null;
-        }),
-        w ? loadUser(w.publicKey) : null,
-        // история не главное: если RPC не ответил, остальное всё равно показываем
-        w ? loadHistory(w.publicKey).catch(() => undefined) : null,
-      ]);
-      if (stale()) return;
-      setVault(v);
+      const [v, u] = await Promise.all([loadView(ctxOf(null)), w ? loadUser(w.publicKey) : null]);
+      if (walletRef.current !== w) return; // кошелёк сменился, пока ждали ответ
+      setView(v);
       setUser(u);
-      // RPC не ответил — оставляем прошлые данные, а не пустой экран
-      if (h !== undefined) setHistory(h);
-      if (mk) setMarket(mk);
       setLoadError("");
     } catch (e) {
-      if (stale()) return;
       setLoadError(describeError(e));
     }
   }, []);
 
-  // Сменился кошелёк — сразу убираем чужие балансы и грузим свои.
-  // Неделя 14, задание 12: вместо опроса раз в 20 секунд подписываемся на изменения
-  // аккаунтов (onAccountChange) — данные обновляются сразу, как только меняется vault или счёт.
+  // Обновляемся сразу при изменении vault, пула или счёта пользователя (подписка на аккаунты)
   useEffect(() => {
     setUser(null);
-    setHistory(null);
-    setLoadError("");
     refresh();
+    const a = addresses(ctxOf(null));
+    const watched = [a.vault, a.tokenA, a.tokenB, POOL];
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // одна транзакция меняет сразу несколько аккаунтов — собираем события в одно обновление
     const onChange = () => {
       clearTimeout(timer);
-      timer = setTimeout(refresh, 300);
+      timer = setTimeout(refresh, 300); // одна транзакция меняет несколько аккаунтов
     };
-    const unwatch = watchAccounts(wallet?.publicKey ?? null, onChange);
+    const ids = watched.map((k) => connection.onAccountChange(k, onChange, { commitment: "confirmed" }));
     return () => {
       clearTimeout(timer);
-      unwatch();
+      ids.forEach((id) => connection.removeAccountChangeListener(id));
     };
   }, [wallet, refresh]);
 
-  // Phantom: тихое подключение, если сайт уже разрешён; смена аккаунта; отключение из кошелька.
-  // Тестовый кошелёк события Phantom не трогают.
-  useEffect(() => {
-    if (!hasInjectedWallet()) return;
-    const usingPhantom = () => walletRef.current?.kind === "injected";
-    connectInjected(true)
-      .then((w) => {
-        if (!userChoseWallet.current) setWallet(w); // пользователь мог уже выбрать кошелёк или отключиться
-      })
-      .catch(() => {});
-    const offAccount = onInjectedEvent("accountChanged", () => {
-      if (!usingPhantom()) return;
-      connectInjected(true)
-        .then((w) => usingPhantom() && setWallet(w))
-        .catch(() => usingPhantom() && setWallet(null));
-    });
-    const offDisconnect = onInjectedEvent("disconnect", () => usingPhantom() && setWallet(null));
-    return () => {
-      offAccount();
-      offDisconnect();
-    };
-  }, []);
-
-  async function connect(kind: "injected" | "dev") {
-    userChoseWallet.current = true;
+  async function connect(kind: "phantom" | "demo") {
     setStatus(null);
     try {
-      // import.meta.env.DEV = false в `yarn build` — код тестового кошелька туда не попадёт
-      setWallet(import.meta.env.DEV && kind === "dev" ? await demoWallet() : await connectInjected());
+      // import.meta.env.DEV = false в `yarn build` — код демо-кошелька в сборку не попадает
+      setWallet(import.meta.env.DEV && kind === "demo" ? await connectDemo() : await connectPhantom());
     } catch (e) {
-      setStatus({ kind: "error", text: describeError(e) });
+      setStatus({ ok: false, text: describeError(e) });
     }
   }
 
-  async function disconnect() {
-    userChoseWallet.current = true;
-    await wallet?.disconnect().catch(() => {});
-    setWallet(null);
-    setStatus(null);
-  }
-
-  /** Отправить транзакцию, показать результат и обновить данные. */
   async function run(okText: string, send: () => Promise<string>): Promise<boolean> {
     setBusy(true);
     setStatus(null);
     try {
       const sig = await send();
-      setStatus({ kind: "ok", text: okText, sig });
+      setStatus({ ok: true, text: okText, sig });
       return true;
     } catch (e) {
       console.error(e);
-      setStatus({ kind: "error", text: describeError(e) });
+      setStatus({ ok: false, text: describeError(e) });
       return false;
     } finally {
       setBusy(false);
@@ -171,16 +98,13 @@ export default function App() {
     }
   }
 
-  const tokenFmt = (raw: bigint) => `${formatAmount(raw, vault?.decimals ?? 6)} ${TOKEN_SYMBOL}`;
-  const shareFmt = (raw: bigint) => `${formatAmount(raw, SHARE_DECIMALS)} shares`;
-
-  const marketReason = vault?.inMarket
-    ? "Деньги vault сейчас в рынке (swap или позиция Raydium). Внесение и вывод откроются после sync_vault."
-    : undefined;
-  // пауза админа (неделя 10) останавливает только внесение, вывод работает
-  const depositReason =
-    marketReason ?? (vault?.paused ? "Админ поставил vault на паузу: внесение остановлено, вывод работает." : undefined);
-  const isAdmin = !!wallet && !!vault && wallet.publicKey.equals(vault.admin);
+  const ctx = () => ctxOf(walletRef.current);
+  const isAdmin = !!wallet && !!view && wallet.publicKey.equals(view.admin);
+  const p = view?.position;
+  const sharePrice = view && view.shareSupply > 0n ? Number(view.valueA) / Number(view.shareSupply / 1000n) : 1;
+  const marketReason = view?.inMarket ? "Деньги vault в рынке — внесение и вывод откроются после Settle" : undefined;
+  // маркер текущей цены на шкале: диапазон позиции занимает середину шкалы (25–75%)
+  const marker = p ? Math.min(98, Math.max(2, 25 + (50 * Math.log(view!.price / p.priceLower)) / Math.log(p.priceUpper / p.priceLower))) : 0;
 
   return (
     <div className="page">
@@ -188,24 +112,24 @@ export default function App() {
         <div>
           <h1>Liquidity Vault</h1>
           <p className="muted">
-            Депозит → swap → позиция в Raydium CLMM <span className="badge">devnet</span>
+            Deposit → Swap → позиция в Raydium CLMM <span className="badge">devnet</span>
           </p>
         </div>
         <div className="wallet">
           {wallet ? (
             <>
-              <button className="ghost" title="Скопировать адрес" onClick={() => navigator.clipboard?.writeText(wallet.publicKey.toBase58())}>
+              <span className="pill">
                 {wallet.name}: {short(wallet.publicKey.toBase58())}
-              </button>
-              <button className="ghost" onClick={disconnect}>
+              </span>
+              <button className="ghost" onClick={() => setWallet(null)}>
                 Отключить
               </button>
             </>
           ) : (
             <>
-              <button onClick={() => connect("injected")}>Подключить Phantom</button>
+              {hasPhantom() && <button onClick={() => connect("phantom")}>Phantom</button>}
               {import.meta.env.DEV && (
-                <button className="ghost" onClick={() => connect("dev")}>
+                <button className="ghost" onClick={() => connect("demo")}>
                   Демо-кошелёк
                 </button>
               )}
@@ -215,253 +139,182 @@ export default function App() {
       </header>
 
       {status && (
-        <div className={`status ${status.kind}`} role="status">
+        <div className={`status ${status.ok ? "ok" : "error"}`} role="status">
           {status.text}{" "}
           {status.sig && (
-            <a href={EXPLORER("tx", status.sig)} target="_blank" rel="noreferrer">
-              Транзакция в Explorer
+            <a href={explorer("tx", status.sig)} target="_blank" rel="noreferrer">
+              транзакция ↗
             </a>
           )}
         </div>
       )}
       {loadError && <div className="status error">Не удалось загрузить данные: {loadError}</div>}
 
-      <section className="card">
-        <h2>Vault</h2>
-        {vault === undefined && <p className="muted">Загружаем…</p>}
-        {vault === null && (
-          <p>
-            Vault для токена <code>{short(TOKEN_MINT.toBase58())}</code> ещё не создан. Админ: в корне проекта
-            выполните <code>yarn demo:prepare</code>.
-          </p>
-        )}
-        {vault && (
-          <>
+      {view === undefined && <p className="muted">Загружаем vault…</p>}
+      {view === null && <p className="card">Vault ещё не создан. В корне проекта выполните <code>yarn demo:prepare</code>.</p>}
+
+      {view && (
+        <>
+          <section className="card">
+            <h2>Vault</h2>
             <dl className="stats">
-              <div>
-                <dt>Всего в vault</dt>
-                <dd>{tokenFmt(vault.totalTokens)}</dd>
-              </div>
-              <div>
-                <dt>Выпущено shares</dt>
-                <dd>{shareFmt(vault.totalShares)}</dd>
-              </div>
-              <div>
-                <dt>{vault.inMarket ? "Цена 1 share до выхода в рынок" : "Цена 1 share"}</dt>
-                <dd>
-                  {vault.totalShares === 0n
-                    ? `1 ${TOKEN_SYMBOL}`
-                    : tokenFmt(previewWithdraw(10n ** BigInt(SHARE_DECIMALS), vault.totalTokens, vault.totalShares))}
-                </dd>
-              </div>
-              <div>
-                <dt>Режим</dt>
-                <dd>
-                  {vault.inMarket ? (
-                    <span className="warn">Деньги в рынке</span>
-                  ) : vault.paused ? (
-                    <span className="warn">Пауза</span>
-                  ) : (
-                    "Обычный"
-                  )}
-                </dd>
-              </div>
+              <Stat label="Оценка vault по цене пула, TOKEN_A" value={tok(view.valueA)} />
+              <Stat label="Выпущено долей" value={sh(view.shareSupply)} />
+              <Stat label="Цена доли (оценка), TOKEN_A" value={sharePrice.toFixed(4)} />
+              <Stat label="Режим" value={view.inMarket ? <span className="warn">в рынке</span> : "обычный"} />
             </dl>
+            <dl className="stats">
+              <Stat label="Свободно TOKEN_A" value={tok(view.balanceA)} />
+              <Stat label="Свободно TOKEN_B" value={tok(view.balanceB)} />
+              <Stat label="Цена пула, B за 1 A" value={view.price.toFixed(4)} />
+              <Stat label="Комиссий собрано, A / B" value={`${tok(view.feesA)} / ${tok(view.feesB)}`} />
+            </dl>
+
+            <h3>Позиция в пуле</h3>
+            {!p && <p className="muted">Не открыта.</p>}
+            {p && (
+              <>
+                <div className="range">
+                  <div className="range-fill" />
+                  <div className="range-marker" style={{ left: `${marker}%` }} title={`текущая цена ${view.price.toFixed(4)}`} />
+                </div>
+                <div className="range-labels">
+                  <span>{p.priceLower.toFixed(3)}</span>
+                  <span className={p.inRange ? "good" : "warn"}>{p.inRange ? "цена в диапазоне — позиция зарабатывает" : "цена вне диапазона"}</span>
+                  <span>{p.priceUpper.toFixed(3)}</span>
+                </div>
+                <dl className="stats">
+                  <Stat label="TOKEN_A в позиции" value={tok(p.amountA)} />
+                  <Stat label="TOKEN_B в позиции" value={tok(p.amountB)} />
+                  <Stat
+                    label="NFT позиции"
+                    value={
+                      <a href={explorer("address", p.nft.toBase58())} target="_blank" rel="noreferrer">
+                        {short(p.nft.toBase58())} ↗
+                      </a>
+                    }
+                  />
+                </dl>
+              </>
+            )}
             <p className="muted small">
-              Комиссия на внесение 1%, минимум {tokenFmt(vault.minDeposit)}. Комиссий Raydium собрано за всё время:{" "}
-              {formatAmount(vault.totalFeesA, vault.decimals)} {TOKEN_SYMBOL} и {formatAmount(vault.totalFeesB, 6)} TOKEN_B.
-            </p>
-            <p className="muted small">
-              Пара для Raydium: {vault.pairSet ? "задана" : "не задана"} · Позиция в пуле:{" "}
-              {vault.positionOpen ? "открыта" : "нет"} · Админ:{" "}
-              <a href={EXPLORER("address", vault.admin.toBase58())} target="_blank" rel="noreferrer">
-                {short(vault.admin.toBase58())}
+              Пул{" "}
+              <a href={explorer("address", POOL.toBase58())} target="_blank" rel="noreferrer">
+                {short(POOL.toBase58())} ↗
               </a>{" "}
-              · Vault:{" "}
-              <a href={EXPLORER("address", vaultPda.toBase58())} target="_blank" rel="noreferrer">
-                {short(vaultPda.toBase58())}
-              </a>
+              · админ {short(view.admin.toBase58())}
             </p>
-          </>
-        )}
-      </section>
+          </section>
 
-      {vault && (
-        <section className="card">
-          <h2>Мой счёт</h2>
-          {!wallet && <p className="muted">Подключите кошелёк, чтобы вносить и выводить токены.</p>}
-          {wallet && !user && <p className="muted">Загружаем…</p>}
-          {wallet && user && (
-            <>
-              <dl className="stats">
-                <div>
-                  <dt>SOL</dt>
-                  <dd>{user.sol.toFixed(4)}</dd>
-                </div>
-                <div>
-                  <dt>{TOKEN_SYMBOL} на кошельке</dt>
-                  <dd>{tokenFmt(user.tokens)}</dd>
-                </div>
-                <div>
-                  <dt>Мои shares</dt>
-                  <dd>{shareFmt(user.shares)}</dd>
-                </div>
-                <div>
-                  {/* total_tokens обновляется только на sync_vault — пока деньги в рынке, цифра старая */}
-                  <dt>{vault.inMarket ? "Стоили до выхода в рынок" : "Они стоят сейчас"}</dt>
-                  <dd>{tokenFmt(previewWithdraw(user.shares, vault.totalTokens, vault.totalShares))}</dd>
-                </div>
-              </dl>
-
-              {(user.sol < MIN_SOL || user.tokens === 0n) && (
-                <p className="note">
-                  Нужны тестовые SOL и {TOKEN_SYMBOL}. Попросите админа выполнить в корне проекта:
-                  <br />
-                  <code>yarn faucet {wallet.publicKey.toBase58()}</code>
-                </p>
-              )}
-
-              {!user.card ? (
-                <div className="action">
-                  <h3>Шаг 1. Карточка</h3>
-                  <p className="hint">
-                    Карточка — ваш личный аккаунт в vault (PDA). Без неё контракт не примет депозит. Создаётся один
-                    раз, стоит ~0.001 SOL ренты.
-                  </p>
-                  <button
-                    disabled={busy || user.sol < MIN_SOL}
-                    onClick={() => run("Карточка создана.", () => createCard(wallet))}
-                  >
-                    {busy ? "Ждём подтверждения…" : "Создать карточку"}
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <p className="muted small">
-                    Карточка: внесено {tokenFmt(user.card.deposited)}, shares по карточке {shareFmt(user.card.shares)}
-                  </p>
-                  {/* key: при смене кошелька формы создаются заново, введённые суммы не переносятся */}
-                  <div className="actions" key={wallet.publicKey.toBase58()}>
-                    <ActionForm
-                      title="Deposit · внести"
-                      unit={TOKEN_SYMBOL}
-                      decimals={vault.decimals}
+          <section className="card">
+            <h2>Мой счёт</h2>
+            {!wallet && <p className="muted">Подключите кошелёк.</p>}
+            {wallet && user && (
+              <>
+                <dl className="stats">
+                  <Stat label="SOL" value={user.sol.toFixed(3)} />
+                  <Stat label="TOKEN_A на кошельке" value={tok(user.tokens)} />
+                  <Stat label="Мои доли" value={sh(user.shares)} />
+                  <Stat label="Они стоят, TOKEN_A" value={tok(assetsForWithdraw(user.shares, view.balanceA, view.shareSupply))} />
+                </dl>
+                <div className="grid">
+                  <div>
+                    <h3>Deposit</h3>
+                    <AmountForm
+                      label="Deposit"
+                      unit="TOKEN_A"
+                      decimals={DEC}
                       max={user.tokens}
-                      min={vault.minDeposit}
                       busy={busy}
-                      blockedReason={depositReason}
-                      submitLabel="Deposit"
-                      previewOut={(a) => previewShares(a, vault.totalTokens, vault.totalShares)}
-                      formatOut={shareFmt}
-                      onSubmit={(a) =>
-                        run(`Внесено ${tokenFmt(a)} (комиссия ${tokenFmt(depositFee(a))}).`, () =>
-                          deposit(wallet, a, vault.feeTokenAccount)
-                        )
-                      }
-                    />
-                    <ActionForm
-                      title="Withdraw · вывести"
-                      unit="shares"
-                      decimals={SHARE_DECIMALS}
-                      max={user.shares}
-                      busy={busy}
-                      blockedReason={marketReason}
-                      submitLabel="Withdraw"
-                      previewOut={(s) => previewWithdraw(s, vault.totalTokens, vault.totalShares)}
-                      formatOut={tokenFmt}
-                      onSubmit={(s) => run(`Выведено ${shareFmt(s)}.`, () => withdraw(wallet, s))}
+                      disabledReason={marketReason}
+                      preview={(a) => `Получите ≈ ${sh(sharesForDeposit(a, view.balanceA, view.shareSupply))} долей`}
+                      onSubmit={(a) => run(`Внесено ${tok(a)} TOKEN_A.`, () => deposit(ctx(), a))}
                     />
                   </div>
-                </>
-              )}
-            </>
-          )}
-        </section>
-      )}
+                  <div>
+                    <h3>Withdraw</h3>
+                    <AmountForm
+                      label="Withdraw"
+                      unit="долей"
+                      decimals={SHARE_DEC}
+                      max={user.shares}
+                      busy={busy}
+                      disabledReason={marketReason}
+                      preview={(s) => `Получите ≈ ${tok(assetsForWithdraw(s, view.balanceA, view.shareSupply))} TOKEN_A`}
+                      // все доли — через u64::MAX: сумму считает контракт, «пыли» не остаётся
+                      onSubmit={(s) => run("Доли выведены.", () => withdraw(ctx(), s === user.shares ? U64_MAX : s))}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
 
-      {vault && market && <LiquidityPanel vault={vault} market={market} wallet={wallet} busy={busy} run={run} />}
-
-      {wallet && user?.card && (
-        <section className="card">
-          <h2>История операций</h2>
-          {history === null && <p className="muted">Загружаем…</p>}
-          {history?.length === 0 && <p className="muted">Пока операций нет.</p>}
-          {history && history.length > 0 && (
-            <table className="history">
-              <thead>
-                <tr>
-                  <th>Когда</th>
-                  <th>Операция</th>
-                  <th>Сумма</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((h) => (
-                  <tr key={h.sig}>
-                    <td>{h.time ? new Date(h.time * 1000).toLocaleString("ru-RU") : "—"}</td>
-                    <td>{HISTORY_LABEL[h.kind]}</td>
-                    <td>
-                      {h.kind === "deposit" && `${tokenFmt(h.tokens!)} → ${shareFmt(h.shares!)}`}
-                      {h.kind === "withdraw" && `${shareFmt(h.shares!)} → ${tokenFmt(h.tokens!)}`}
-                    </td>
-                    <td>
-                      <a href={EXPLORER("tx", h.sig)} target="_blank" rel="noreferrer">
-                        Explorer
-                      </a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
-      )}
-
-      {isAdmin && vault && wallet && (
-        <section className="card">
-          <h2>Панель админа</h2>
-          <p className="hint">Видна только кошельку админа vault. Контракт всё равно сам проверяет подпись админа.</p>
-          <div className="actions">
-            <div className="action">
-              <h3>sync_vault</h3>
-              <p className="hint">
-                {!vault.pairSet
-                  ? "Пара для Raydium не задана — vault всегда в обычном режиме."
-                  : !vault.inMarket
-                    ? "Vault уже в обычном режиме."
-                    : vault.positionOpen
-                      ? "Сначала закройте позицию Raydium (close_position)."
-                      : "Когда весь TOKEN_B обменян обратно в TOKEN_A — верните vault в обычный режим."}
-              </p>
-              <button
-                disabled={busy || !vault.pairSet || !vault.inMarket || vault.positionOpen}
-                onClick={() => run("Vault снова в обычном режиме.", () => syncVault(wallet, vault))}
-              >
-                {busy ? "Ждём подтверждения…" : "sync_vault"}
-              </button>
-            </div>
-            <div className="action">
-              <h3>Пауза депозитов</h3>
-              <p className="hint">
-                {vault.paused ? "Сейчас внесение остановлено." : "Сейчас внесение разрешено."} Вывод работает всегда.
-              </p>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  run(vault.paused ? "Пауза снята." : "Vault на паузе.", () => setPaused(wallet, !vault.paused))
-                }
-              >
-                {busy ? "Ждём подтверждения…" : vault.paused ? "Снять паузу" : "Поставить на паузу"}
-              </button>
-            </div>
-          </div>
-        </section>
+          <section className="card">
+            <h2>Стратегия · админ</h2>
+            {!isAdmin && <p className="muted">Swap и позицией управляет админ vault — контракт отклонит чужую подпись.</p>}
+            {isAdmin && (
+              <>
+                <div className="grid">
+                  <div>
+                    <h3>Swap A → B</h3>
+                    <AmountForm
+                      label="Swap"
+                      unit="TOKEN_A"
+                      decimals={DEC}
+                      max={view.balanceA}
+                      busy={busy}
+                      preview={() => "Через пул Raydium, защита от проскальзывания 1%"}
+                      onSubmit={(a) => run(`Обменяно ${tok(a)} TOKEN_A.`, () => swap(ctx(), a))}
+                    />
+                  </div>
+                  <div>
+                    <h3>Open Position · 0.80–1.25</h3>
+                    <AmountForm
+                      label="Open Position"
+                      unit="TOKEN_A"
+                      decimals={DEC}
+                      max={view.balanceA}
+                      busy={busy}
+                      disabledReason={p ? "Позиция уже открыта" : view.balanceB === 0n ? "Сначала Swap: для позиции нужен TOKEN_B" : undefined}
+                      preview={() => "TOKEN_B добавится сам — по текущей цене"}
+                      onSubmit={(a) => run("Позиция открыта.", () => openPosition(ctx(), a))}
+                    />
+                  </div>
+                </div>
+                <div className="buttons">
+                  <button disabled={busy || !p} onClick={() => run("Комиссии собраны.", () => collectFees(ctx()))}>
+                    Collect Fees
+                  </button>
+                  <button disabled={busy || !p} onClick={() => run("Позиция закрыта.", () => closePosition(ctx()))}>
+                    Close Position
+                  </button>
+                  <button disabled={busy || !!p || !view.inMarket} onClick={() => run("Всё снова в TOKEN_A, вывод открыт.", () => settle(ctx()))}>
+                    Settle: всё в TOKEN_A
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+        </>
       )}
 
       <footer className="muted small">
-        Solana devnet · Anchor 0.31 · Raydium CLMM. Данные обновляются сразу при изменении аккаунтов (onAccountChange).
+        Program{" "}
+        <a href={explorer("address", ctxOf(null).program.programId.toBase58())} target="_blank" rel="noreferrer">
+          {short(ctxOf(null).program.programId.toBase58())}
+        </a>{" "}
+        · TOKEN_A {short(MINT_A.toBase58())} · Anchor 0.31 · Raydium CLMM
       </footer>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }

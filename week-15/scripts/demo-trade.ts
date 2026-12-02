@@ -1,8 +1,8 @@
 /**
- * Неделя 15. «Трейдер» для демо: обмен 500 TOKEN_A → TOKEN_B и обратно основным кошельком.
+ * «Трейдер» для демо: основной кошелёк меняет 500 TOKEN_A → TOKEN_B и обратно.
  * Открытая позиция vault получает с этого комиссии.   yarn demo:trade
  */
-import { connect, readConfig, run, trade } from "./demo-common";
+import { connect, readConfig, run, trade } from "./common";
 
 run(async () => {
   await trade(await connect(), readConfig());

@@ -1,120 +1,144 @@
 # Неделя 15 — Solana Demo Day: Liquidity Vault
 
-## Что это
+Собственный проект на Anchor: **хранилище ликвидности**, которое принимает токены пользователей и ведёт с ними
+стратегию в пуле **Raydium CLMM** на devnet.
 
-**Liquidity Vault** — хранилище на Solana, которое собирает токены пользователей и работает с ними на DEX:
-
-1. **Deposit** — пользователь вносит TOKEN_A и получает share-токены (свою долю vault);
-2. **Swap** — vault обменивает часть TOKEN_A на TOKEN_B через пул Raydium CLMM;
-3. **Open Position** — vault кладёт A и B в ценовой диапазон пула (концентрированная ликвидность) и зарабатывает комиссии с чужих обменов;
-4. **Collect / Close / вернуть в A** — комиссии и ликвидность возвращаются в vault, прибыль делится на все shares;
-5. **Withdraw** — пользователь сжигает shares и забирает свою долю.
-
-Всё работает на **devnet**: контракт, пул и сайт.
+1. **Deposit** — пользователь вносит TOKEN_A и получает доли vault (SPL-токен);
+2. **Swap** — админ меняет часть TOKEN_A на TOKEN_B через пул Raydium;
+3. **Open Position** — vault кладёт A и B в ценовой диапазон пула и зарабатывает комиссии с чужих обменов;
+4. **Collect Fees / Close Position / Settle** — комиссии и ликвидность возвращаются в vault, всё снова в TOKEN_A;
+5. **Withdraw** — пользователь сжигает доли и забирает свою часть вместе с результатом стратегии.
 
 | | Адрес (devnet) |
 |---|---|
-| **Program ID** | [`GTcbnoMrXZn6rFFQ67ukAZf7YHVmx74KpqWPPzbJPjKZ`](https://explorer.solana.com/address/GTcbnoMrXZn6rFFQ67ukAZf7YHVmx74KpqWPPzbJPjKZ?cluster=devnet) |
-| Пул Raydium CLMM TOKEN_A / TOKEN_B | [`9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS`](https://explorer.solana.com/address/9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS?cluster=devnet) |
-| Vault (демо) | [`FjBThCyVYAvH2U6gvWnxg6DPVjBSjCFaY5f9vCwWNQgv`](https://explorer.solana.com/address/FjBThCyVYAvH2U6gvWnxg6DPVjBSjCFaY5f9vCwWNQgv?cluster=devnet) |
+| **Program ID** | [`9JawZDpHMEjorS3enY8ApZLTL9aQp3x1zLxCxyT4f7y`](https://explorer.solana.com/address/9JawZDpHMEjorS3enY8ApZLTL9aQp3x1zLxCxyT4f7y?cluster=devnet) |
+| Vault (демо) | [`2Dp1Bg1vkMUyoPs6XqccTvxkbrXBDpiYaDKeTSuqVx8m`](https://explorer.solana.com/address/2Dp1Bg1vkMUyoPs6XqccTvxkbrXBDpiYaDKeTSuqVx8m?cluster=devnet) |
+| Пул Raydium CLMM TOKEN_A / TOKEN_B (мой пул с недели 11) | [`9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS`](https://explorer.solana.com/address/9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS?cluster=devnet) |
 | TOKEN_A / TOKEN_B | `HqtCZ1Zp8jby6yUBepnmjx55zeWtpobpbNjUfzaHd3iz` / `6cNHqYQffyJbQisjbU9jeBEDDnF2M2dig8u6p8c4kVDU` |
 | Демо-кошелёк (админ vault) | `E6gchCcbY9NszwyvjLqJeB4jzgb7uE8bZubeqynx9aXp` |
 
 ## Почему Raydium CLMM, а не Orca Whirlpools
 
-- На devnet у Raydium есть рабочая программа CLMM (`DRayAUgENGQBKVaX8owNhgzkEDyoHTGVEGHVJT1E9pfH`), официальный крейт для CPI
-  (`raydium-clmm-cpi` с feature `devnet`) и API конфигов комиссий — пул создаётся одним скриптом.
-- Курс строился на Raydium: CPI в swap и позиции написаны и проверены в неделях 12–13, мой пул живёт с недели 11.
-  Переход на Orca означал бы переписать CPI под другую программу накануне защиты — без выгоды для демо.
+На devnet у Raydium есть рабочая программа CLMM (`DRayAUgENGQBKVaX8owNhgzkEDyoHTGVEGHVJT1E9pfH`),
+официальный крейт для CPI (`raydium-clmm-cpi` с feature `devnet`) и API конфигов комиссий — пул и ликвидность
+создаются одним скриптом. Мой пул TOKEN_A / TOKEN_B живёт на devnet с недели 11.
 
 ## Архитектура
 
 ```
- Phantom / демо-кошелёк ─► сайт (Vite + React, app/) ──► devnet RPC
-                                   │                        │
-                       app/src/lib/clmm.ts           программа simple_vault (Anchor 0.31)
-                       (swap, позиция, чтение пула)     │ CPI: SPL Token (deposit/withdraw)
-                                   ▲                    │ CPI: Raydium CLMM (swap_v2, open_position,
- scripts/demo-*.ts ────────────────┘                    ▼      decrease_liquidity_v2, close_position)
- (подготовка, трейдер, репетиция)                 пул Raydium CLMM TOKEN_A / TOKEN_B
+programs/liquidity_vault/src/
+├── lib.rs                  точки входа: каждая инструкция вызывает свой модуль
+├── state.rs                аккаунт Vault
+├── errors.rs               ошибки
+├── constants.rs            seeds и параметры формулы долей
+├── math.rs                 формулы долей + unit-тесты
+└── instructions/
+    ├── initialize.rs       создать vault для пула
+    ├── deposit.rs          TOKEN_A → доли
+    ├── withdraw.rs         доли → TOKEN_A
+    ├── swap.rs             CPI Raydium swap_v2
+    ├── open_position.rs    CPI Raydium open_position_with_token22_nft
+    ├── position.rs         collect_fees и close_position (CPI decrease_liquidity_v2, close_position)
+    └── settle.rs           вернуть vault в обычный режим
+app/        сайт (Vite + React): app/src/lib/vault.ts — клиент программы, его же используют тесты и скрипты
+tests/      интеграционные тесты, по файлу на группу инструкций
+scripts/    подготовка демо, «трейдер», репетиция, запуск всех тестов
 ```
 
-- **Контракт** `programs/simple_vault` — всё из недель 8–13: карточка пользователя, deposit с комиссией 1% и минимумом,
-  withdraw / withdraw_all, пауза, swap с лимитом 50% и защитой от проскальзывания, позиция, счётчик комиссий, `sync_vault`.
-  Пока деньги «в рынке» (`in_market`), deposit и withdraw закрыты: стоимость vault в TOKEN_A в этот момент неизвестна.
-  Raydium-инструкции вызывает только админ vault.
-- На этой неделе **контракт не менялся**: в devnet задеплоен ровно этот код (sha256 байткода в сети совпадает с локальной сборкой).
-- **`app/src/lib/clmm.ts`** (новое) — swap, открытие/закрытие позиции, сбор комиссий и чтение пула без тяжёлого Raydium SDK:
-  аккаунты Raydium читаются напрямую, адреса tick arrays считаются по seeds. Перед отправкой транзакция
-  **симулируется**: так считается `min_amount_out` (−1%), а ошибка видна до подписи в кошельке.
-  Этот же модуль используют скрипты — репетиция проверяет ровно тот код, что работает на сайте.
-- **Сайт** (`app/`) — блок «Ликвидность»: свободные A/B vault, цена пула, оценка vault, позиция (диапазон цены,
-  маркер текущей цены, сколько A и B в позиции, NFT), кнопки **Swap, Open Position, Collect Fees, Close Position,
-  Вернуть в TOKEN_A**; плюс Deposit / Withdraw, история и панель админа из недели 14.
+Аккаунты (все — PDA программы):
 
-## Подготовка к защите — одной командой
+| Аккаунт | Seeds | Что это |
+|---|---|---|
+| `vault` | `["vault", pool]` | состояние: админ, **пул**, токены пары, NFT позиции, режим `in_market`, счётчики комиссий |
+| `authority` | `["authority", vault]` | PDA **без данных**: владелец токенов, share-mint и NFT позиции; платит ренту аккаунтам Raydium |
+| `token_a`, `token_b` | `["token_a" / "token_b", vault]` | токены vault |
+| `share_mint` | `["shares", vault]` | доли vault (на 3 знака больше, чем у TOKEN_A) |
+
+Решения, которые я принял сам:
+
+- **Пул закреплён за vault** (он в seeds и в состоянии): swap и позиция с другим пулом — ошибка `WrongPool`.
+- **Отдельный `authority` без данных.** Raydium списывает токены с того, кто платит за аккаунты позиции.
+  Если владелец токенов — сам PDA без данных, он и платит, и подписывает (через seeds): не нужно временно
+  выдавать админу разрешение (`approve`) на токены vault. Рента закрытой позиции возвращается тому же `authority`.
+- **Цена доли считается по реальному балансу vault** (без отдельного счётчика `total_tokens`):
+  `доли = сумма × (доли + 10³) / (активы + 1)`, вывод — обратная формула. Виртуальные «10³ долей и 1 токен»
+  (как в OpenZeppelin ERC-4626) защищают от атаки инфляцией первой доли, а вывод всех долей никогда не превышает баланс.
+- **Режим `in_market`.** Пока есть TOKEN_B или позиция, deposit и withdraw закрыты (`InMarket`) — стоимость vault
+  в TOKEN_A в этот момент неизвестна. `settle` снимает режим, только когда позиции нет и TOKEN_B = 0;
+  клиент шлёт его одной транзакцией со `swap(u64::MAX, B → A)`.
+- **Защита пользователя от проскальзывания:** `deposit(amount, min_shares)`, `withdraw(shares, min_out)`,
+  `swap(amount, min_out)`, `close_position(min_a, min_b)`. Сайт считает минимумы как −1% от расчёта:
+  обмен он сначала **симулирует** — так видно, сколько придёт, и ошибку до подписи.
+
+## Тесты
+
+```bash
+yarn install
+yarn test:local      # всё ниже на локальном валидаторе, SOL не нужен
+cd app && yarn test  # 11 тестов сайта: суммы, формулы, tick arrays, тексты ошибок
+```
+
+`yarn test:local` (`scripts/test-local.sh`) поднимает локальный валидатор, копирует в него с devnet программу
+Raydium CLMM и конфиг комиссий (только чтение) и запускает:
+
+| Где | Что проверяет |
+|---|---|
+| `programs/liquidity_vault/src/math.rs` | 5 unit-тестов: первый депозит 1:1, рост цены доли, **вывод после убытка не больше баланса**, депозит+вывод не дают лишнего, атака подарком |
+| [`tests/01-initialize.test.ts`](tests/01-initialize.test.ts) | vault создан, пул закреплён; чужая пара токенов — `WrongMint`; второй vault для пула — ошибка |
+| [`tests/02-deposit-withdraw.test.ts`](tests/02-deposit-withdraw.test.ts) | 1000 → 1000 долей; второй пользователь; `ZeroAmount`; `Slippage`; частичный и полный вывод; больше своих долей — ошибка |
+| [`tests/03-swap.test.ts`](tests/03-swap.test.ts) | не админ — `Unauthorized`; чужой пул и перепутанные хранилища — `WrongPool`; swap 300 = симуляции; `InMarket`; `TokenBRemaining` |
+| [`tests/04-position.test.ts`](tests/04-position.test.ts) | open в диапазоне 0.80–1.25 (расчёт A/B совпадает с реально ушедшим); NFT у `authority`; `PositionAlreadyOpen`; `PositionStillOpen`; комиссии в `fees_a/b`; close: ликвидность и рента вернулись |
+| [`tests/05-settle.test.ts`](tests/05-settle.test.ts) | settle одной транзакцией; новая цена доли при депозите; после убытка все выводят свои доли; `ZeroAmount` |
+| `scripts/demo-*.ts` | полный сценарий демо (`demo:prepare` + `demo:rehearse`) два раза подряд |
+
+Последний прогон: 5 unit + **28 интеграционных** тестов и 2 репетиции — всё зелёное.
+На devnet: `demo:rehearse` прошёл, затем весь сценарий пройден через сайт (см. ниже).
+
+## Демо: подготовка одной командой
 
 Нужны Rust, Solana CLI 2.1, Anchor 0.31.1, Node 18+, yarn (на Windows — в WSL) и основной кошелёк
-`~/.config/solana/id.json` с ~0.5 SOL на devnet (он mint authority тестовых токенов).
+`~/.config/solana/id.json` с ~0.5 SOL на devnet (он печатает тестовые токены).
 
 ```bash
 yarn install && (cd app && yarn install)
-yarn demo            # = demo:prepare + сайт на http://localhost:5173
+yarn demo            # = yarn demo:prepare + сайт на http://localhost:5173
 ```
 
-`yarn demo:prepare` можно запускать сколько угодно раз. Он создаёт только то, чего нет, и сбрасывает vault в исходное состояние:
-
-1. создаёт демо-кошелёк (ключ — **вне репозитория**, `~/.config/solana/liquidity-vault-demo.json`) и пополняет его SOL;
-2. проверяет пул (если пула нет — создаёт токены и пул) и ликвидность в нём;
-3. создаёт vault, пару TOKEN_B и карточку;
-4. закрывает позицию, меняет TOKEN_B обратно, выводит shares, снимает паузу;
-5. доводит баланс демо-кошелька до 1000 TOKEN_A и проверяет, что всё чисто.
-
-Остальные команды:
+`yarn demo:prepare` можно запускать сколько угодно раз: создаёт только то, чего нет (демо-кошелёк — ключ лежит
+**вне репозитория**, пул, ликвидность, vault), закрывает позицию, меняет TOKEN_B обратно, выводит доли
+и доводит баланс демо-кошелька до 1000 TOKEN_A. Ещё:
 
 ```bash
 yarn demo:trade      # «трейдер»: 500 TOKEN_A туда и обратно в пуле — позиция vault получает комиссии
-yarn demo:rehearse   # весь сценарий без браузера, с проверками и временем шагов (потом снова demo:prepare)
-yarn test:local      # 52 теста контракта + 2 репетиции подряд на локальном валидаторе (без SOL)
-cd app && yarn test  # 36 тестов сайта
+yarn demo:rehearse   # весь сценарий без браузера, с проверками (потом снова yarn demo:prepare)
 ```
 
-На сайте нажмите **«Демо-кошелёк»** (кнопка есть только в `yarn dev`; ключ отдаёт локальный dev-сервер и только самой странице).
-Обычный пользователь подключает Phantom (Testnet Mode → Devnet) и может делать Deposit / Withdraw после `yarn faucet <адрес>`;
-Swap и позицией управляет только админ vault.
+На сайте — кнопка **«Демо-кошелёк»** (только в `yarn dev`; ключ отдаёт локальный dev-сервер и только этой странице).
+Обычный пользователь подключает **Phantom** (Testnet Mode → Devnet) и делает Deposit / Withdraw; Swap и позиция — только админ.
 
-## Сценарий демо (5–7 минут)
+Публичный RPC devnet иногда отвечает `429 Too Many Requests` (запросы проходят с повтором, но медленнее).
+Перед защитой лучше взять бесплатный RPC (Helius, QuickNode и т.п.):
+`app/.env.local` → `VITE_RPC_URL=...` и `export DEVNET_RPC=...` для скриптов.
 
-| Время | Что говорю | Что делаю на сайте |
+## Сценарий выступления (5–7 минут)
+
+| Время | Говорю | Делаю на сайте |
 |---|---|---|
-| 0:00–1:30 | Проблема: держать токены просто так — не зарабатывать; самому вести позицию в CLMM сложно. Решение: vault, в который вносишь токены, а стратегию (swap + позиция) ведёт vault. Стек: Anchor, Raydium CLMM, devnet. | Слайд / этот README: схема архитектуры |
-| 1:30–2:00 | Пользователь вносит токены и получает долю — shares. 1% — комиссия протокола. | **Deposit 1000** → «комиссия 10», shares 990 |
-| 2:00–2:40 | Vault обменивает часть через Raydium. Лимит 50% за раз, защита от проскальзывания 1%. Пока деньги в рынке — вывод закрыт. | **Swap 300** → появляется TOKEN_B, режим «Деньги в рынке» |
-| 2:40–3:30 | Концентрированная ликвидность: деньги работают в диапазоне 0.80–1.25. NFT позиции принадлежит vault, не админу. | **Open Position 200** → шкала диапазона, «цена в диапазоне», A и B в позиции |
-| 3:30–4:10 | Другие трейдеры меняют в пуле — позиция получает комиссии. | в терминале `yarn demo:trade`, затем **Collect Fees** → счётчик комиссий вырос |
-| 4:10–5:10 | Выход из рынка: закрываем позицию, меняем B обратно, `sync_vault` пересчитывает стоимость по реальному балансу. | **Close Position** → **Вернуть в TOKEN_A** → режим «Обычный», цена share изменилась |
-| 5:10–6:00 | Пользователь забирает свою долю. Итог: результат — комиссии минус проскальзывание, делится на всех. | **Withdraw** → история операций со ссылками на Explorer |
-| 6:00–7:00 | Ограничения и что дальше. Вопросы. | — |
+| 0:00–1:20 | Проблема: токены просто лежат; вести позицию в CLMM самому сложно. Решение: вносишь в vault, стратегию ведёт vault. Стек: Anchor, Raydium CLMM, devnet. Архитектура: vault + authority PDA, пул закреплён. | этот README: таблица аккаунтов |
+| 1:20–1:50 | Вношу токены — получаю доли. Цена доли по реальному балансу. | **Deposit 1000** → 1000 долей |
+| 1:50–2:30 | Vault меняет часть через Raydium, защита 1%. Пока деньги в рынке, вход и выход закрыты. | **Swap 300** → TOKEN_B, режим «в рынке» |
+| 2:30–3:20 | Концентрированная ликвидность в диапазоне 0.80–1.25; NFT позиции у PDA vault. | **Open Position 200** → шкала диапазона, A и B в позиции |
+| 3:20–4:00 | Другие трейдеры меняют в пуле — позиция получает комиссии. | терминал: `yarn demo:trade` → **Collect Fees** |
+| 4:00–5:00 | Выход из рынка: закрыть позицию, B → A, settle. Результат делится на всех держателей долей. | **Close Position** → **Settle** → цена доли изменилась |
+| 5:00–5:40 | Забираю свою часть. | **Withdraw (Макс)** |
+| 5:40–7:00 | Что проверено тестами, ограничения, вопросы. | — |
 
-Каждое действие — одна транзакция, подтверждение на devnet ~1–2 с. Вся активная часть демо — около 2–3 минут.
-
-## Проверка
-
-- **Локально** (`yarn test:local`): 52 теста контракта (недели 8–13, Raydium-программа скопирована с devnet в локальный валидатор)
-  и затем `demo:prepare` + `demo:rehearse` два раза подряд — с пустого места и после сброса.
-- **devnet**: `demo:rehearse` прошёл полностью; затем весь сценарий пройден **через сайт** демо-кошельком:
-  Deposit 1000 (комиссия 10) → Swap 300 (690 A + 297.79 B) → Open Position 200 (200 A + 182.27 B в диапазоне 0.801–1.249)
-  → `demo:trade` → Collect Fees (+0.0301 A, +0.0295 B) → Close Position → Вернуть в TOKEN_A (vault 988.58 A, обычный режим);
-  после этого `demo:prepare` вернул всё в исходное состояние.
-- `cd app && yarn test` — 36 тестов (новые: tick arrays и расчёт A/B в позиции); `yarn build` без ошибок,
-  кода демо-кошелька в сборке нет.
+Проверка на devnet через сайт (2 декабря): Deposit 1000 → 1000 долей; Swap 300 → 700 A + 297.74 B; Open Position 200
+(200.03 A + 182.01 B, цена в диапазоне 0.801–1.249); `demo:trade`; Collect Fees (счётчик 0.03 → 0.06 A);
+Close Position; Settle → 998.57 A, цена доли 0.9986; Withdraw → 998.57 TOKEN_A на кошельке.
 
 ## Ограничения
 
-- Только devnet. Пул задан конфигом, админу vault доверяют полностью (он выбирает swap и диапазон).
-- Одна позиция за раз, диапазон фиксирован (0.80–1.25). Награды пула (rewards) не собираются.
-- Стоимость vault, пока деньги в рынке, на сайте оценочная (по текущей цене пула); в контракте `total_tokens`
-  обновляется только на `sync_vault`.
-- Публичный devnet RPC иногда отвечает `429` — тогда свой RPC в `app/.env.local` (`VITE_RPC_URL=...`) и `DEVNET_RPC=...` для скриптов.
-
-Описание учебного проекта курса — в `COURSE-README.md`.
+- Только devnet; одна позиция за раз, диапазон фиксирован на сайте (0.80–1.25); награды пула (rewards) не собираются.
+- Админу доверяют выбор момента и размера swap/позиции — пул при этом закреплён.
+- «Оценка vault» на сайте, пока деньги в рынке, — по текущей цене пула (сразу после своего swap цена сдвинута им же).

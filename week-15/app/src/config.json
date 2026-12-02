@@ -1,0 +1,8 @@
+{
+  "rpcUrl": "https://api.devnet.solana.com",
+  "programId": "9JawZDpHMEjorS3enY8ApZLTL9aQp3x1zLxCxyT4f7y",
+  "pool": "9Gjo2FVajfHyr9gcxNnHRpjmf27fPiyvcAouRBp8xsMS",
+  "mintA": "HqtCZ1Zp8jby6yUBepnmjx55zeWtpobpbNjUfzaHd3iz",
+  "mintB": "6cNHqYQffyJbQisjbU9jeBEDDnF2M2dig8u6p8c4kVDU",
+  "admin": "E6gchCcbY9NszwyvjLqJeB4jzgb7uE8bZubeqynx9aXp"
+}

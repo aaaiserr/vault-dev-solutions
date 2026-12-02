@@ -1,21 +1,20 @@
 /**
- * Неделя 15. Репетиция: весь сценарий демо без браузера, с проверками и временем шагов.
- *   yarn demo:rehearse   (после yarn demo:prepare)
+ * Репетиция: весь сценарий демо без браузера — тот же код, что на сайте, с проверками и временем шагов.
+ *   yarn demo:rehearse    (после yarn demo:prepare; потом снова yarn demo:prepare)
  */
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import BN from "bn.js";
+import { PublicKey } from "@solana/web3.js";
 import assert from "assert";
-import { closePosition, collectFees, loadMarket, openPosition, returnToA, vaultAddresses, vaultSwap } from "../app/src/lib/clmm";
-import { UNIT, connect, demoWallet, fmt, marketFor, readConfig, run, tokens, trade, userAccounts } from "./demo-common";
-import { loadAdmin } from "./devnet";
+import { U64_MAX, addresses, closePosition, collectFees, deposit, loadView, openPosition, settle, swap, withdraw } from "../app/src/lib/vault";
+import { UNIT, connect, ctxFor, demoWallet, fmt, readConfig, run, trade } from "./common";
 
 run(async () => {
   const connection = await connect();
   const cfg = readConfig();
-  const m = marketFor(connection, demoWallet(), cfg);
-  const v = vaultAddresses(m);
-  const u = userAccounts(m);
-  const state = () => m.program.account.vaultState.fetch(v.state);
+  const demo = demoWallet();
+  const c = ctxFor(connection, demo, new PublicKey(cfg.pool!));
+  const view = async () => (await loadView(c))!;
+  const shares = getAssociatedTokenAddressSync(addresses(c).shareMint, demo.publicKey);
   const started = Date.now();
   const step = async (name: string, fn: () => Promise<unknown>) => {
     const t = Date.now();
@@ -29,61 +28,48 @@ run(async () => {
     } catch (e: any) {
       text = `${e?.error?.errorCode?.code ?? ""} ${e?.message ?? ""} ${(e?.logs ?? []).join(" ")}`;
     }
-    assert(text.includes(code), `ожидали ошибку ${code}, получили: ${text.slice(0, 300) || "успех"}`);
+    assert(text.includes(code), `ожидали ${code}, получили: ${text.slice(0, 300) || "успех"}`);
   };
 
-  await step("Deposit 1000 TOKEN_A (комиссия 1%)", async () => {
-    const feeTokenAccount = getAssociatedTokenAddressSync(m.tokenA, loadAdmin().publicKey);
-    await m.program.methods
-      .deposit(new BN((1000n * UNIT).toString()))
-      .accountsPartial({ ...u.accounts, feeTokenAccount })
-      .preInstructions([u.createShares])
-      .rpc();
-    assert.equal(await tokens(connection, u.accounts.userShareAccount), 990n * UNIT);
+  await step("Deposit 1000 TOKEN_A", async () => {
+    await deposit(c, 1000n * UNIT);
+    const got = BigInt((await connection.getTokenAccountBalance(shares)).value.amount);
+    // у долей 9 знаков: 1000 TOKEN_A ≈ 1000 долей (в почти пустом vault может лежать «пыль» после прошлых прогонов)
+    assert(got > 999n * UNIT * 1000n && got <= 1000n * UNIT * 1000n, `долей: ${got}`);
   });
-  await step("Отказ: swap больше 50% (SwapTooLarge)", () => mustFail(() => vaultSwap(m, 600n * UNIT), "SwapTooLarge"));
   await step("Swap 300 TOKEN_A → TOKEN_B", async () => {
-    await vaultSwap(m, 300n * UNIT);
-    const b = (await loadMarket(m)).balanceB;
-    assert(b > 280n * UNIT && b < 300n * UNIT, `TOKEN_B: ${b}`);
+    await swap(c, 300n * UNIT);
+    const v = await view();
+    assert(v.inMarket && v.balanceB > 290n * UNIT, `TOKEN_B: ${v.balanceB}`);
   });
-  await step("Отказ: withdraw, пока деньги в рынке (InMarket)", () =>
-    mustFail(() => m.program.methods.withdrawAll().accountsPartial(u.accounts).rpc(), "InMarket")
-  );
+  await step("Отказ: withdraw, пока деньги в рынке (InMarket)", () => mustFail(() => withdraw(c, U64_MAX), "InMarket"));
   await step("Open Position: 200 TOKEN_A + TOKEN_B", async () => {
-    const before = await loadMarket(m);
-    await openPosition(m, 200n * UNIT);
-    const after = await loadMarket(m);
-    assert(after.position?.inRange, "позиция должна быть в диапазоне");
-    // расчёт для экрана совпадает с тем, что реально ушло из vault (до 0.01 токена)
-    for (const [shown, spent] of [
-      [after.position!.amountA, before.balanceA - after.balanceA],
-      [after.position!.amountB, before.balanceB - after.balanceB],
-    ]) {
-      assert(shown - spent < 10_000n && spent - shown < 10_000n, `показано ${shown}, ушло ${spent}`);
-    }
-    console.log(`  в позиции: ${fmt(after.position!.amountA)} A + ${fmt(after.position!.amountB)} B`);
+    await openPosition(c, 200n * UNIT);
+    const p = (await view()).position;
+    assert(p?.inRange, "позиция должна быть в диапазоне");
+    console.log(`  в позиции ${fmt(p!.amountA)} A + ${fmt(p!.amountB)} B, диапазон ${p!.priceLower.toFixed(3)}–${p!.priceUpper.toFixed(3)}`);
   });
-  await step("Трейдер торгует в пуле (500 туда и обратно)", () => trade(connection, cfg));
+  await step("Трейдер торгует в пуле", () => trade(connection, cfg));
   await step("Collect Fees", async () => {
-    await collectFees(m);
-    const s = await state();
-    assert(s.totalFeesA.gtn(0) && s.totalFeesB.gtn(0), "комиссии должны прийти в обоих токенах");
-    console.log(`  собрано всего: ${Number(s.totalFeesA) / 1e6} A, ${Number(s.totalFeesB) / 1e6} B`);
+    const before = await view();
+    await collectFees(c);
+    const v = await view();
+    assert(v.feesA > before.feesA && v.feesB > before.feesB, "комиссии должны прийти в обоих токенах");
+    console.log(`  +${Number(v.feesA - before.feesA) / 1e6} A, +${Number(v.feesB - before.feesB) / 1e6} B`);
   });
   await step("Close Position", async () => {
-    await closePosition(m);
-    assert.equal((await loadMarket(m)).position, null);
+    await closePosition(c);
+    assert.equal((await view()).position, null);
   });
-  await step("Вернуть в TOKEN_A (swap + sync_vault)", async () => {
-    await returnToA(m);
-    const s = await state();
-    assert(!s.inMarket);
-    console.log(`  total_tokens: 990 → ${Number(s.totalTokens) / 1e6}`);
+  await step("Settle: TOKEN_B → TOKEN_A", async () => {
+    await settle(c);
+    const v = await view();
+    assert(!v.inMarket && v.balanceB === 0n);
+    console.log(`  в vault ${fmt(v.balanceA)} TOKEN_A`);
   });
-  await step("Withdraw всех shares", async () => {
-    await m.program.methods.withdrawAll().accountsPartial(u.accounts).rpc();
-    assert.equal(await tokens(connection, u.accounts.userShareAccount), 0n);
+  await step("Withdraw всех долей", async () => {
+    await withdraw(c, U64_MAX);
+    assert.equal((await connection.getTokenAccountBalance(shares)).value.amount, "0");
   });
   console.log(`\nРЕПЕТИЦИЯ ПРОШЛА за ${((Date.now() - started) / 1000).toFixed(0)} с. Перед защитой: yarn demo:prepare`);
 });

@@ -16,7 +16,7 @@
 | [week-12](week-12) | swap через Raydium | лимит swap A → B: не больше 50% TOKEN_A; тесты Raydium без SOL на локальном валидаторе |
 | [week-13](week-13) | позиция в CLMM-пуле | `increase_liquidity`, счётчик комиссий `total_fees_a` / `total_fees_b` |
 | [week-14](week-14) | web-интерфейс | история операций, панель админа (`sync_vault`, пауза), обновление через `onAccountChange`; сайт учитывает комиссию и минимум |
-| [week-15](week-15) | **Solana Demo Day (РК2)** | Liquidity Vault: Deposit → Swap → позиция в Raydium CLMM на devnet, сайт, подготовка демо одной командой (`yarn demo`) |
+| [week-15](week-15) | **Solana Demo Day (РК2)** | собственный Liquidity Vault на Anchor: deposit → swap → позиция в Raydium CLMM на devnet, своя структура, тесты по файлам, сайт, демо одной командой |
 
 ## Как запустить любую неделю
 

@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 
 /**
- * Неделя 15: кнопка «Демо-кошелёк» в `yarn dev`. Ключ (только devnet) читается из файла вне проекта
- * и отдаётся только самой странице. apply: "serve" — в сборку `yarn build` это не попадает.
+ * Кнопка «Демо-кошелёк» в `yarn dev`: ключ (только devnet) лежит вне проекта, его отдаёт
+ * dev-сервер и только самой странице (same-origin, localhost). apply: "serve" — в `yarn build` этого нет.
  */
 const demoWallet = (): Plugin => ({
   name: "demo-wallet",
@@ -28,8 +28,7 @@ const demoWallet = (): Plugin => ({
 
 export default defineConfig({
   plugins: [react(), demoWallet()],
-  // web3.js и anchor местами обращаются к `global` (как в Node)
-  define: { global: "globalThis" },
+  define: { global: "globalThis" }, // web3.js местами ждёт `global`, как в Node
   server: { port: 5173, strictPort: true },
-  build: { chunkSizeWarningLimit: 1000 }, // web3.js + anchor весят ~630 КБ, это нормально
+  build: { chunkSizeWarningLimit: 1000 },
 });
