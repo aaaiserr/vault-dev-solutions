@@ -1,4 +1,4 @@
-# vault-dev — решения недель 8–14
+# vault-dev — решения недель 8–15
 
 Решения практических заданий по курсу на Solana / Anchor
 (исходный репозиторий курса: [0xnurda/vault-dev](https://github.com/0xnurda/vault-dev), ветка `students-vault-card`).
@@ -16,6 +16,7 @@
 | [week-12](week-12) | swap через Raydium | лимит swap A → B: не больше 50% TOKEN_A; тесты Raydium без SOL на локальном валидаторе |
 | [week-13](week-13) | позиция в CLMM-пуле | `increase_liquidity`, счётчик комиссий `total_fees_a` / `total_fees_b` |
 | [week-14](week-14) | web-интерфейс | история операций, панель админа (`sync_vault`, пауза), обновление через `onAccountChange`; сайт учитывает комиссию и минимум |
+| [week-15](week-15) | **Solana Demo Day (РК2)** | Liquidity Vault: Deposit → Swap → позиция в Raydium CLMM на devnet, сайт, подготовка демо одной командой (`yarn demo`) |
 
 ## Как запустить любую неделю
 
